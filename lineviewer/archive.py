@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import hashlib
+import html
 import logging
 from pathlib import Path, PurePosixPath
 import re
@@ -12,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 ARCHIVE_TIMEZONE_NAME = "Asia/Bangkok"
 ARCHIVE_TIMEZONE = timezone(timedelta(hours=7), name=ARCHIVE_TIMEZONE_NAME)
+ARCHIVE_DAY_START = timedelta(hours=7)
 GROUP_PATTERN = re.compile(r"Group[1-9][0-9]*\Z")
 ROW_PATTERN = re.compile(
     r"^(?P<timestamp>20\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?)"
@@ -40,10 +42,15 @@ MEDIA_TYPES = {
     ".mp3": ("audio/mpeg", "audio"),
     ".pdf": ("application/pdf", "file"),
 }
-_DAY_FOLDER_PATTERN = re.compile(r"^LINE_(\d{8})$")
 _FENCE_PATTERN = re.compile(r"^\s*(`{3,}|~{3,})")
 _METADATA_PATTERN = re.compile(r"^<!-- linebot: (?P<metadata>.*?) -->$")
 _GROUP_NAME_PATTERN = re.compile(r"^Group name:\s*(.*?)\s*$")
+_PROFILE_SNAPSHOT_PATTERN = re.compile(r"\s+\(profile snapshot (?P<id>\d+)\)$")
+_MEDIA_TYPE_PATTERN = re.compile(r"\bMedia \((image|video|audio|file)\):", re.IGNORECASE)
+_MEDIA_STATUS_PATTERN = re.compile(
+    r"\[media unavailable:\s*(?P<status>[a-z][a-z0-9_-]{0,49})\]",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -54,12 +61,18 @@ class ArchiveMessage:
     text: str
     media_path: str | None = None
     media_type: str | None = None
+    media_status: str | None = None
     message_id: str | None = None
+    profile_snapshot_id: int | None = None
     media_url: str | None = None
 
     @property
     def local_date(self) -> date:
         return self.timestamp.astimezone(ARCHIVE_TIMEZONE).date()
+
+    @property
+    def archive_day(self) -> date:
+        return (self.timestamp.astimezone(ARCHIVE_TIMEZONE) - ARCHIVE_DAY_START).date()
 
 
 @dataclass(frozen=True)
@@ -71,6 +84,21 @@ class ArchiveGroup:
     @property
     def latest_message(self) -> ArchiveMessage | None:
         return self.messages[-1] if self.messages else None
+
+    @property
+    def last_message_preview(self) -> str:
+        latest = self.latest_message
+        if latest is None:
+            return ""
+        if latest.text:
+            return latest.text[:160]
+        labels = {
+            "image": "Photo",
+            "video": "Video",
+            "audio": "Audio",
+            "file": "File",
+        }
+        return labels.get(latest.media_type or "", "Message")
 
 
 class ArchiveUnavailableError(RuntimeError):
@@ -169,11 +197,20 @@ class ArchiveReader:
                 except (OSError, zipfile.BadZipFile):
                     logger.exception("Could not read an archive ZIP file")
 
-            messages.sort(key=lambda message: (message.timestamp, message.message_id or ""))
+            messages.sort(key=lambda message: message.timestamp)
             groups.append(
                 ArchiveGroup(directory.name, display_name, tuple(messages))
             )
 
+        groups.sort(
+            key=lambda group: (
+                group.latest_message.timestamp
+                if group.latest_message
+                else datetime.min.replace(tzinfo=ARCHIVE_TIMEZONE),
+                int(group.group_id[5:]),
+            ),
+            reverse=True,
+        )
         return groups
 
     def read_media(self, group_id: str, relative_path: str) -> tuple[bytes, str]:
@@ -313,12 +350,29 @@ class ArchiveReader:
                 continue
 
             sender = _strip_inline_code(row.group("sender"))
+            profile_snapshot = _PROFILE_SNAPSHOT_PATTERN.search(sender)
+            profile_snapshot_id = (
+                int(profile_snapshot.group("id")) if profile_snapshot else None
+            )
+            if profile_snapshot:
+                sender = sender[: profile_snapshot.start()].rstrip()
             content_field = row.group("content")
             media_path, media_type = _parse_media_reference(content_field)
+            if media_type is None:
+                media_type = _parse_media_type(content_field)
+            media_status = "stored" if media_path else None
             if media_path is None and index < len(lines):
-                media_path, media_type = _parse_media_reference(lines[index])
-                if media_path is not None:
+                referenced_path, referenced_type = _parse_media_reference(lines[index])
+                if referenced_path is not None:
+                    media_path = referenced_path
+                    media_type = referenced_type
+                    media_status = "stored"
                     index += 1
+                else:
+                    status = _MEDIA_STATUS_PATTERN.search(lines[index])
+                    if status:
+                        media_status = status.group("status").lower()
+                        index += 1
 
             message_text = ""
             while index < len(lines) and not lines[index].strip():
@@ -350,7 +404,9 @@ class ArchiveReader:
                     text=message_text,
                     media_path=media_path,
                     media_type=media_type,
+                    media_status=media_status,
                     message_id=pending_message_id,
+                    profile_snapshot_id=profile_snapshot_id,
                 )
             )
             pending_message_id = None
@@ -372,6 +428,8 @@ class ArchiveReader:
                         message.sender,
                         message.text,
                         message.media_path or "",
+                        message.media_type or "",
+                        message.media_status or "",
                     )
                 ).encode("utf-8")
             ).hexdigest()
@@ -401,9 +459,17 @@ def _parse_timestamp(value: str) -> datetime:
 
 def _strip_inline_code(value: str) -> str:
     value = value.strip()
+    if value.startswith("<code>") and value.endswith("</code>"):
+        value = value[6:-7]
     if len(value) >= 2 and value.startswith("`") and value.endswith("`"):
         value = value[1:-1]
-    return value.replace("\\|", "|").replace("\\`", "`")
+    value = re.sub(r"\\([!#*_\[\]`|~\\])", r"\1", value)
+    return html.unescape(value)
+
+
+def _parse_media_type(value: str) -> str | None:
+    match = _MEDIA_TYPE_PATTERN.search(value)
+    return match.group(1).lower() if match else None
 
 
 def _parse_media_reference(value: str) -> tuple[str | None, str | None]:

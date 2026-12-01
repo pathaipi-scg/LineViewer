@@ -85,6 +85,26 @@ aside, main, .login-card {
   -webkit-line-clamp: 2;
 }
 
+.group-pager {
+  font-size: .85rem;
+}
+
+.archive-details {
+  margin: .35rem 0;
+  color: #5c6670;
+  font-size: .8rem;
+}
+
+.archive-details p {
+  margin: .25rem 0;
+}
+
+.message-bubble audio {
+  display: block;
+  max-width: 100%;
+  margin-top: .5rem;
+}
+
 .stacked-form {
   display: grid;
   gap: .5rem;

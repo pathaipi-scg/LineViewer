@@ -17,20 +17,43 @@ def test_discovers_groups_parses_messages_and_deduplicates_zip_copies(
 ) -> None:
     groups = ArchiveReader(archive_root).scan()
 
-    assert [group.group_id for group in groups] == ["Group1", "Group2"]
-    group = groups[0]
+    assert [group.group_id for group in groups] == ["Group2", "Group1"]
+    group = next(group for group in groups if group.group_id == "Group1")
     assert group.display_name == "Factory Team"
-    assert len(group.messages) == 5
+    assert len(group.messages) == 11
     assert [message.message_id for message in group.messages] == [
         "m1",
         "m5",
+        "before-boundary",
+        "at-boundary",
         "m2",
         "m3",
         "m4",
+        "m6",
+        "m7",
+        "m8",
+        "m9",
     ]
     assert group.messages[0].text == "<script>alert(1)</script>"
-    assert group.messages[2].timestamp.strftime("%Y-%m-%d %H:%M") == "2026-11-30 08:15"
-    assert group.messages[2].timestamp.tzname() == "Asia/Bangkok"
+    assert group.messages[4].timestamp.strftime("%Y-%m-%d %H:%M") == "2026-11-30 08:15"
+    assert group.messages[4].timestamp.tzname() == "Asia/Bangkok"
+
+
+def test_archive_day_boundary_sender_snapshot_and_missing_attachment(
+    archive_root: Path,
+) -> None:
+    group = next(
+        group for group in ArchiveReader(archive_root).scan()
+        if group.group_id == "Group1"
+    )
+    messages = {message.message_id: message for message in group.messages}
+
+    assert messages["before-boundary"].archive_day.isoformat() == "2026-11-29"
+    assert messages["at-boundary"].archive_day.isoformat() == "2026-11-30"
+    assert messages["m6"].sender == "Alice"
+    assert messages["m6"].profile_snapshot_id == 77
+    assert messages["m9"].media_type == "file"
+    assert messages["m9"].media_status == "source_missing"
 
 
 def test_reads_media_from_loose_files_and_zip_without_extracting(

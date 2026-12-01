@@ -78,17 +78,19 @@ The default bind is loopback-only. Do not expose the application by changing the
 
 The reader discovers direct child directories named `GroupN`. It reads `LINE_YYYYMMDD.md` files and Markdown entries inside ZIP files in each group folder. Relative attachment references such as `LINE_YYYYMMDD/pic/<id>.jpg` are served from a matching folder or ZIP entry; ZIP contents are read in place and never extracted. Group display names come from optional `Group name:` Markdown metadata.
 
-Managed archive messages use a timestamp/sender/content row, an optional LINE identity comment, and a fenced text block. Duplicate copies are suppressed by message ID and by a content fingerprint when IDs are absent. Unsafe media paths are rejected, unsupported or missing attachments are shown as unavailable, and Markdown text is rendered as escaped text rather than HTML.
+Managed archive messages use a timestamp/sender/content row, an optional LINE identity comment, and a fenced text block. Duplicate copies are suppressed by message ID and by a content fingerprint when IDs are absent. Unsafe media paths are rejected, unsupported or missing attachments are shown as unavailable, and Markdown text is rendered as escaped text rather than HTML. The reader rescans the archive on each request so newly copied or updated files are visible without restarting LineViewer.
 
 ## Features
 
 - Password-protected sessions with signed, HTTP-only cookies and CSRF-protected sign-out
-- Automatic group discovery and group-name filtering
+- Automatic group discovery, latest-activity ordering, and 50-group pagination
 - Message text and sender search
-- Inclusive date filtering in Asia/Bangkok time
-- Message pagination
-- Inline image display and supported attachment links
+- Inclusive date filtering by Bangkok production/archive day (07:00–06:59)
+- Newest-first messages; Next navigates to older messages
+- Inline image, video, and audio display, plus generic file downloads
 - Graceful missing-media handling
+
+The Vault does not always contain group-name metadata, profile pictures, or original attachment names and sizes. In those cases LineViewer uses the archived `GroupN` identifier and `LINE` avatar fallback, and does not invent missing attachment details.
 
 ## Read-only operation and privacy
 

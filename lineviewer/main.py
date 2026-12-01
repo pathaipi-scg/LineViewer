@@ -70,19 +70,22 @@ def _reader(settings: Settings) -> ArchiveReader:
 
 def _filters_url(
     *,
-    group_id: str,
+    group_id: str | None,
     page: int = 1,
     page_size: int = 50,
     search: str = "",
     from_date: date | None = None,
     to_date: date | None = None,
     group_search: str = "",
+    conversation_page: int = 1,
 ) -> str:
     values: dict[str, str | int] = {
-        "group": group_id,
         "page": page,
         "page_size": page_size,
+        "conversation_page": conversation_page,
     }
+    if group_id:
+        values["group"] = group_id
     if search:
         values["search"] = search
     if from_date:
@@ -174,7 +177,8 @@ async def archive_page(
     from_date: date | None = None,
     to_date: date | None = None,
     page: int = Query(1, ge=1, le=MAX_PAGE),
-    page_size: int = Query(50, ge=25, le=100),
+    page_size: int = Query(50, ge=10, le=100),
+    conversation_page: int = Query(1, ge=1, le=MAX_PAGE),
 ) -> HTMLResponse:
     if from_date and to_date and from_date > to_date:
         raise HTTPException(status_code=422, detail="from_date must not be after to_date")
@@ -184,11 +188,15 @@ async def archive_page(
         logger.error("Configured archive root is unavailable")
         raise HTTPException(status_code=503, detail="Archive is temporarily unavailable") from exc
 
-    visible_groups = [
+    matching_groups = [
         item
         for item in groups
         if group_search.casefold() in f"{item.group_id} {item.display_name}".casefold()
     ]
+    group_total_pages = max(1, (len(matching_groups) + 49) // 50)
+    conversation_page = min(conversation_page, group_total_pages)
+    group_first = (conversation_page - 1) * 50
+    visible_groups = matching_groups[group_first : group_first + 50]
     selected_group = next((item for item in groups if item.group_id == group), None)
     if group is not None and selected_group is None:
         raise HTTPException(status_code=404, detail="Archive group not found")
@@ -197,10 +205,38 @@ async def archive_page(
         item.group_id: _filters_url(
             group_id=item.group_id,
             page_size=page_size,
+            search=search,
+            from_date=from_date,
+            to_date=to_date,
             group_search=group_search,
+            conversation_page=conversation_page,
         )
         for item in visible_groups
     }
+    group_previous_url = None
+    group_next_url = None
+    if conversation_page > 1:
+        group_previous_url = _filters_url(
+            group_id=selected_group.group_id if selected_group else None,
+            page=page,
+            page_size=page_size,
+            search=search,
+            from_date=from_date,
+            to_date=to_date,
+            group_search=group_search,
+            conversation_page=conversation_page - 1,
+        )
+    if conversation_page < group_total_pages:
+        group_next_url = _filters_url(
+            group_id=selected_group.group_id if selected_group else None,
+            page=page,
+            page_size=page_size,
+            search=search,
+            from_date=from_date,
+            to_date=to_date,
+            group_search=group_search,
+            conversation_page=conversation_page + 1,
+        )
 
     matched_messages: list[ArchiveMessage] = []
     total_pages = 1
@@ -213,9 +249,10 @@ async def archive_page(
             message
             for message in selected_group.messages
             if (not term or term in f"{message.sender}\n{message.text}".casefold())
-            and (from_date is None or message.local_date >= from_date)
-            and (to_date is None or message.local_date <= to_date)
+            and (from_date is None or message.archive_day >= from_date)
+            and (to_date is None or message.archive_day <= to_date)
         ]
+        matched_messages.sort(key=lambda message: message.timestamp, reverse=True)
         total_pages = max(1, (len(matched_messages) + page_size - 1) // page_size)
         page = min(page, total_pages)
         first = (page - 1) * page_size
@@ -229,6 +266,7 @@ async def archive_page(
                 from_date=from_date,
                 to_date=to_date,
                 group_search=group_search,
+                conversation_page=conversation_page,
             )
         if page < total_pages:
             next_url = _filters_url(
@@ -239,6 +277,7 @@ async def archive_page(
                 from_date=from_date,
                 to_date=to_date,
                 group_search=group_search,
+                conversation_page=conversation_page,
             )
         try:
             page_messages = [
@@ -258,6 +297,7 @@ async def archive_page(
             group_id=selected_group.group_id,
             page_size=page_size,
             group_search=group_search,
+            conversation_page=conversation_page,
         )
         if selected_group
         else "/archive"
@@ -269,6 +309,11 @@ async def archive_page(
             "request": request,
             "session": session,
             "groups": visible_groups,
+            "group_count": len(matching_groups),
+            "conversation_page": conversation_page,
+            "group_total_pages": group_total_pages,
+            "group_previous_url": group_previous_url,
+            "group_next_url": group_next_url,
             "group_urls": group_urls,
             "selected_group": selected_group,
             "messages": page_messages,

@@ -22,6 +22,10 @@
         <label for="group-search">Search groups</label>
         <input id="group-search" type="search" name="group_search" maxlength="200" value="{{ group_search }}">
         <input type="hidden" name="page_size" value="{{ page_size }}">
+        {% if selected_group %}<input type="hidden" name="group" value="{{ selected_group.group_id }}">{% endif %}
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        {% if from_date %}<input type="hidden" name="from_date" value="{{ from_date.isoformat() }}">{% endif %}
+        {% if to_date %}<input type="hidden" name="to_date" value="{{ to_date.isoformat() }}">{% endif %}
         <button type="submit">Filter groups</button>
       </form>
       <ul class="group-list">
@@ -34,7 +38,7 @@
               <span class="group-meta">{{ item.group_id }} · {{ item.messages|length }} messages</span>
               {% if item.latest_message %}
                 <span class="group-meta">{{ item.latest_message.timestamp.strftime("%Y-%m-%d %H:%M") }} Bangkok</span>
-                <span class="group-preview">{{ item.latest_message.text or item.latest_message.media_type or "Message" }}</span>
+                <span class="group-preview">{{ item.last_message_preview }}</span>
               {% endif %}
             </a>
           </li>
@@ -42,6 +46,11 @@
           <li class="muted">No archived groups found.</li>
         {% endfor %}
       </ul>
+      <nav class="pager group-pager" aria-label="Group pages">
+        {% if group_previous_url %}<a href="{{ group_previous_url }}">Previous</a>{% endif %}
+        <span>Page {{ conversation_page }} of {{ group_total_pages }} · {{ group_count }} groups</span>
+        {% if group_next_url %}<a href="{{ group_next_url }}">Next</a>{% endif %}
+      </nav>
     </aside>
 
     <main>
@@ -55,19 +64,20 @@
 
         <form class="filters" method="get" action="/archive">
           <input type="hidden" name="group" value="{{ selected_group.group_id }}">
+          <input type="hidden" name="conversation_page" value="{{ conversation_page }}">
           {% if group_search %}<input type="hidden" name="group_search" value="{{ group_search }}">{% endif %}
           <label>Search messages
             <input type="search" name="search" maxlength="200" value="{{ search }}">
           </label>
-          <label>From (Bangkok)
+          <label>From (Bangkok archive day, 07:00)
             <input type="date" name="from_date" value="{{ from_date.isoformat() if from_date else '' }}">
           </label>
-          <label>Through (Bangkok)
+          <label>Through (Bangkok archive day, 07:00)
             <input type="date" name="to_date" value="{{ to_date.isoformat() if to_date else '' }}">
           </label>
           <label>Page size
             <select name="page_size">
-              {% for size in (25, 50, 100) %}
+              {% for size in (10, 25, 50, 100) %}
                 <option value="{{ size }}" {% if size == page_size %}selected{% endif %}>{{ size }}</option>
               {% endfor %}
             </select>
@@ -91,19 +101,35 @@
               {% set dates.last = local_date %}
             {% endif %}
             <article class="message">
-              <span class="avatar" aria-hidden="true">{{ message.sender[:1] or "?" }}</span>
+              <span class="avatar" aria-hidden="true">LINE</span>
               <div class="message-bubble">
                 <div class="message-meta">
                   <strong>{{ message.sender }}</strong>
                   <time datetime="{{ message.timestamp.isoformat() }}">{{ local_time.strftime("%H:%M") }}</time>
                 </div>
+                {% if message.message_id or message.profile_snapshot_id %}
+                  <details class="archive-details">
+                    <summary>Archive details</summary>
+                    {% if message.message_id %}<p>Message ID: <code>{{ message.message_id }}</code></p>{% endif %}
+                    {% if message.profile_snapshot_id %}<p>Sender profile snapshot ID: <code>{{ message.profile_snapshot_id }}</code></p>{% endif %}
+                  </details>
+                {% endif %}
                 {% if message.text %}<pre>{{ message.text }}</pre>{% endif %}
                 {% if message.media_url and message.media_type == "image" %}
                   <img src="{{ message.media_url }}" alt="Archived image" loading="lazy">
-                {% elif message.media_url %}
-                  <a class="download-button" href="{{ message.media_url }}">Open archived {{ message.media_type }}</a>
-                {% elif message.media_path %}
-                  <p class="muted">Attachment unavailable</p>
+                {% elif message.media_url and message.media_type == "video" %}
+                  <video controls preload="metadata">
+                    <source src="{{ message.media_url }}">
+                    Video playback is not supported by this browser.
+                  </video>
+                {% elif message.media_url and message.media_type == "audio" %}
+                  <audio controls preload="metadata" src="{{ message.media_url }}">
+                    Audio playback is not supported by this browser.
+                  </audio>
+                {% elif message.media_url and message.media_type == "file" %}
+                  <a class="download-button" href="{{ message.media_url }}" download>Download archived file</a>
+                {% elif message.media_type %}
+                  <p class="muted">Attachment unavailable{% if message.media_status and message.media_status != "stored" %} ({{ message.media_status }}){% endif %}</p>
                 {% endif %}
               </div>
             </article>

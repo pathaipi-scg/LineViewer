@@ -21,6 +21,8 @@ def _message(
     sender: str,
     text: str = "",
     media: str | None = None,
+    media_type: str = "image",
+    media_status: str | None = None,
 ) -> str:
     identity = (
         f"<!-- linebot: event_id=event-{message_id} "
@@ -28,9 +30,20 @@ def _message(
         if message_id
         else ""
     )
-    content = f"Media (image): `{message_id}`" if media else ""
+    content = (
+        f"Media ({media_type}): `{message_id}`"
+        if media or media_status
+        else ""
+    )
     row = f"{timestamp} | {sender} | {content}"
-    attachment = f"\n![[{media}]]" if media else ""
+    if media and media_type == "image":
+        attachment = f"\n![[{media}]]"
+    elif media:
+        attachment = f"\n[Open {media_type}](<{media}>)"
+    elif media_status:
+        attachment = f"\n[media unavailable: {media_status}]"
+    else:
+        attachment = ""
     body = f"\n\n```text\n{text}\n```" if text else ""
     return f"{identity}{row}{attachment}{body}\n\n"
 
@@ -68,6 +81,47 @@ def archive_root(tmp_path: Path) -> Path:
                 "Carol",
                 media="LINE_20261130/pic/missing.jpg",
             ),
+            _message(
+                "before-boundary",
+                "2026-11-30 06:59:00.000",
+                "Clock",
+                "previous production day",
+            ),
+            _message(
+                "at-boundary",
+                "2026-11-30 07:00:00.000",
+                "Clock",
+                "current production day",
+            ),
+            _message(
+                "m6",
+                "2026-11-30 09:15:00.000",
+                "Alice (profile snapshot 77)",
+                "video preview",
+                "LINE_20261130/clip/video1.mp4",
+                "video",
+            ),
+            _message(
+                "m7",
+                "2026-11-30 09:20:00.000",
+                "Bob",
+                media="LINE_20261130/audio/audio1.m4a",
+                media_type="audio",
+            ),
+            _message(
+                "m8",
+                "2026-11-30 09:25:00.000",
+                "Dana",
+                media="LINE_20261130/file/document1.pdf",
+                media_type="file",
+            ),
+            _message(
+                "m9",
+                "2026-11-30 09:30:00.000",
+                "Eve",
+                media_type="file",
+                media_status="source_missing",
+            ),
         ]
     )
     (group / "LINE_20261130.md").write_text(
@@ -81,6 +135,14 @@ def archive_root(tmp_path: Path) -> Path:
     loose_image = group / "LINE_20261130" / "pic"
     loose_image.mkdir(parents=True)
     (loose_image / "m2.jpg").write_bytes(b"loose-image")
+    for relative_path, content in (
+        ("LINE_20261130/clip/video1.mp4", b"fixture-video"),
+        ("LINE_20261130/audio/audio1.m4a", b"fixture-audio"),
+        ("LINE_20261130/file/document1.pdf", b"fixture-pdf"),
+    ):
+        media_file = group / relative_path
+        media_file.parent.mkdir(parents=True, exist_ok=True)
+        media_file.write_bytes(content)
 
     zip_messages = "".join(
         [
