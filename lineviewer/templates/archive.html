@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LineViewer</title>
+  <link rel="stylesheet" href="/static/viewer.css">
+</head>
+<body>
+  <header class="page-header">
+    <h1>LineViewer</h1>
+    <form method="post" action="/archive/logout">
+      <input type="hidden" name="csrf_token" value="{{ session.csrf_token }}">
+      <button type="submit">Sign out</button>
+    </form>
+  </header>
+
+  <div class="layout">
+    <aside aria-label="Archived LINE groups">
+      <h2>Groups</h2>
+      <form class="stacked-form" method="get" action="/archive">
+        <label for="group-search">Search groups</label>
+        <input id="group-search" type="search" name="group_search" maxlength="200" value="{{ group_search }}">
+        <input type="hidden" name="page_size" value="{{ page_size }}">
+        <button type="submit">Filter groups</button>
+      </form>
+      <ul class="group-list">
+        {% for item in groups %}
+          <li>
+            <a class="group-link{% if selected_group and item.group_id == selected_group.group_id %} selected{% endif %}"
+               href="{{ group_urls[item.group_id] }}"
+               {% if selected_group and item.group_id == selected_group.group_id %}aria-current="page"{% endif %}>
+              <span class="group-title">{{ item.display_name }}</span>
+              <span class="group-meta">{{ item.group_id }} · {{ item.messages|length }} messages</span>
+              {% if item.latest_message %}
+                <span class="group-meta">{{ item.latest_message.timestamp.strftime("%Y-%m-%d %H:%M") }} Bangkok</span>
+                <span class="group-preview">{{ item.latest_message.text or item.latest_message.media_type or "Message" }}</span>
+              {% endif %}
+            </a>
+          </li>
+        {% else %}
+          <li class="muted">No archived groups found.</li>
+        {% endfor %}
+      </ul>
+    </aside>
+
+    <main>
+      {% if selected_group %}
+        <header class="chat-header">
+          <div>
+            <h2>{{ selected_group.display_name }}</h2>
+            <span class="muted">{{ selected_group.group_id }} · {{ message_count }} matching messages · {{ timezone_name }}</span>
+          </div>
+        </header>
+
+        <form class="filters" method="get" action="/archive">
+          <input type="hidden" name="group" value="{{ selected_group.group_id }}">
+          {% if group_search %}<input type="hidden" name="group_search" value="{{ group_search }}">{% endif %}
+          <label>Search messages
+            <input type="search" name="search" maxlength="200" value="{{ search }}">
+          </label>
+          <label>From (Bangkok)
+            <input type="date" name="from_date" value="{{ from_date.isoformat() if from_date else '' }}">
+          </label>
+          <label>Through (Bangkok)
+            <input type="date" name="to_date" value="{{ to_date.isoformat() if to_date else '' }}">
+          </label>
+          <label>Page size
+            <select name="page_size">
+              {% for size in (25, 50, 100) %}
+                <option value="{{ size }}" {% if size == page_size %}selected{% endif %}>{{ size }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <button type="submit">Apply filters</button>
+          <a href="{{ clear_url }}">Clear filters</a>
+        </form>
+
+        <nav class="pager" aria-label="Message pages">
+          {% if previous_url %}<a href="{{ previous_url }}">Previous</a>{% endif %}
+          <span>Page {{ page }} of {{ total_pages }}</span>
+          {% if next_url %}<a href="{{ next_url }}">Next</a>{% endif %}
+        </nav>
+        <section class="chat" aria-label="Group messages">
+          {% set dates = namespace(last='') %}
+          {% for message in messages %}
+            {% set local_time = message.timestamp %}
+            {% set local_date = local_time.strftime("%Y-%m-%d") %}
+            {% if dates.last != local_date %}
+              <div class="date-separator"><span>{{ local_time.strftime("%A, %d %B %Y") }} (Bangkok)</span></div>
+              {% set dates.last = local_date %}
+            {% endif %}
+            <article class="message">
+              <span class="avatar" aria-hidden="true">{{ message.sender[:1] or "?" }}</span>
+              <div class="message-bubble">
+                <div class="message-meta">
+                  <strong>{{ message.sender }}</strong>
+                  <time datetime="{{ message.timestamp.isoformat() }}">{{ local_time.strftime("%H:%M") }}</time>
+                </div>
+                {% if message.text %}<pre>{{ message.text }}</pre>{% endif %}
+                {% if message.media_url and message.media_type == "image" %}
+                  <img src="{{ message.media_url }}" alt="Archived image" loading="lazy">
+                {% elif message.media_url %}
+                  <a class="download-button" href="{{ message.media_url }}">Open archived {{ message.media_type }}</a>
+                {% elif message.media_path %}
+                  <p class="muted">Attachment unavailable</p>
+                {% endif %}
+              </div>
+            </article>
+          {% else %}
+            <p class="empty-state">No messages match these filters.</p>
+          {% endfor %}
+        </section>
+        <nav class="pager" aria-label="Message pages">
+          {% if previous_url %}<a href="{{ previous_url }}">Previous</a>{% endif %}
+          <span>Page {{ page }} of {{ total_pages }}</span>
+          {% if next_url %}<a href="{{ next_url }}">Next</a>{% endif %}
+        </nav>
+      {% else %}
+        <section class="empty-state">
+          <h2>Select a group</h2>
+          <p>Choose an archived group to view its messages.</p>
+        </section>
+      {% endif %}
+    </main>
+  </div>
+</body>
+</html>
